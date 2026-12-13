@@ -365,126 +365,129 @@ result(
 	rides ~= nil and #rides:GetChildren() > 0,
 	rides and #rides:GetChildren()
 )
-local r = root()
-result("drop-in: riders can't act during the ride", r ~= nil and r.Anchored)
-result(
-	"drop-in: lands and the round goes live",
-	waitFor(15, function()
+-- Rounds 1-3 on the Shooting Range. Scoped so `r`, `bot` and `me` don't leak into the helpers below.
+do
+	local r = root()
+	result("drop-in: riders can't act during the ride", r ~= nil and r.Anchored)
+	result(
+		"drop-in: lands and the round goes live",
+		waitFor(15, function()
+			return range:GetAttribute("Phase") == "Live"
+		end)
+	)
+	r = root()
+	result("drop-in: player free to move after landing", r ~= nil and not r.Anchored)
+
+	local bot = botOf("ShootingRange")
+	result("match: a bot is fighting", bot ~= nil)
+	if bot then
+		local start = bot.root.Position
+		local moved, shots = 0, 0
+		local lastAmmo = bot.ammo[bot.weapons[1]]
+		local deadline = os.clock() + 25
+		local mine = Combatants.byPlayer(player)
+		-- Stop as soon as the bot has shown it moves and shoots, or before it can take the round: the test
+		-- player stands still, and the round must go to the test's headshot.
+		while os.clock() < deadline and range:GetAttribute("Phase") == "Live" and bot.alive do
+			task.wait(0.5)
+			moved = math.max(moved, (bot.root.Position - start).Magnitude)
+			local ammo = bot.ammo[bot.weapons[bot.equipped]]
+			if ammo and lastAmmo and ammo < lastAmmo then
+				shots += lastAmmo - ammo
+			end
+			lastAmmo = ammo
+			local hurt = mine ~= nil and mine.humanoid.Health < 100
+			if (moved > 8 and (shots > 0 or hurt)) or (mine ~= nil and mine.humanoid.Health < 50) then
+				break
+			end
+		end
+		result("bot: moves around (Shooting Range)", moved > 8, `{math.floor(moved)} studs`)
+		local me = Combatants.byPlayer(player)
+		result("bot: shoots at the player", shots > 0 or (me ~= nil and me.humanoid.Health < 100), shots)
+		-- Round 1: a headshot win -> bullet cam, then the finisher.
+		print(`PLAYTEST INFO round 1 kill: bot alive {bot.alive}, me {me ~= nil}`)
+		if bot.alive and me then
+			local killed = Combat.damage(bot, 999, me, "Head", "AR") -- a gun kill: only those get the bullet cam
+			print(`PLAYTEST INFO round 1 headshot landed: {killed}`)
+		end
+	end
+	result(
+		"cutscene: next round waits for the cutscenes",
+		waitFor(25, function()
+			return range:GetAttribute("Phase") == "Freeze" and range:GetAttribute("Round") == 2
+		end),
+		range:GetAttribute("Phase")
+	)
+	step("ReportCutscenes")
+	task.wait(1)
+
+	-- Round 2: both sides knocked out at once -> a draw -> the handshake.
+	waitFor(20, function()
 		return range:GetAttribute("Phase") == "Live"
 	end)
-)
-r = root()
-result("drop-in: player free to move after landing", r ~= nil and not r.Anchored)
-
-local bot = botOf("ShootingRange")
-result("match: a bot is fighting", bot ~= nil)
-if bot then
-	local start = bot.root.Position
-	local moved, shots = 0, 0
-	local lastAmmo = bot.ammo[bot.weapons[1]]
-	local deadline = os.clock() + 25
-	local mine = Combatants.byPlayer(player)
-	-- Stop as soon as the bot has shown it moves and shoots, or before it can take the round: the test
-	-- player stands still, and the round must go to the test's headshot.
-	while os.clock() < deadline and range:GetAttribute("Phase") == "Live" and bot.alive do
-		task.wait(0.5)
-		moved = math.max(moved, (bot.root.Position - start).Magnitude)
-		local ammo = bot.ammo[bot.weapons[bot.equipped]]
-		if ammo and lastAmmo and ammo < lastAmmo then
-			shots += lastAmmo - ammo
-		end
-		lastAmmo = ammo
-		local hurt = mine ~= nil and mine.humanoid.Health < 100
-		if (moved > 8 and (shots > 0 or hurt)) or (mine ~= nil and mine.humanoid.Health < 50) then
-			break
-		end
-	end
-	result("bot: moves around (Shooting Range)", moved > 8, `{math.floor(moved)} studs`)
+	task.wait(Config.SpawnShieldSeconds + 0.5) -- spawn shields block damage for the first seconds
 	local me = Combatants.byPlayer(player)
-	result("bot: shoots at the player", shots > 0 or (me ~= nil and me.humanoid.Health < 100), shots)
-	-- Round 1: a headshot win -> bullet cam, then the finisher.
-	print(`PLAYTEST INFO round 1 kill: bot alive {bot.alive}, me {me ~= nil}`)
-	if bot.alive and me then
-		local killed = Combat.damage(bot, 999, me, "Head", "AR") -- a gun kill: only those get the bullet cam
-		print(`PLAYTEST INFO round 1 headshot landed: {killed}`)
+	bot = botOf("ShootingRange")
+	if bot and me then
+		Combat.damage(bot, 999, me, "Body")
+		Combat.damage(me, 999, bot, "Body")
 	end
-end
-result(
-	"cutscene: next round waits for the cutscenes",
-	waitFor(25, function()
-		return range:GetAttribute("Phase") == "Freeze" and range:GetAttribute("Round") == 2
-	end),
-	range:GetAttribute("Phase")
-)
-step("ReportCutscenes")
-task.wait(1)
+	result(
+		"cutscene: handshake draw, then round 3",
+		waitFor(25, function()
+			return range:GetAttribute("Phase") == "Freeze" and range:GetAttribute("Round") == 3
+		end),
+		range:GetAttribute("Round")
+	)
+	step("ReportCutscenes")
+	task.wait(1)
 
--- Round 2: both sides knocked out at once -> a draw -> the handshake.
-waitFor(20, function()
-	return range:GetAttribute("Phase") == "Live"
-end)
-task.wait(Config.SpawnShieldSeconds + 0.5) -- spawn shields block damage for the first seconds
-local me = Combatants.byPlayer(player)
-bot = botOf("ShootingRange")
-if bot and me then
-	Combat.damage(bot, 999, me, "Body")
-	Combat.damage(me, 999, bot, "Body")
-end
-result(
-	"cutscene: handshake draw, then round 3",
-	waitFor(25, function()
-		return range:GetAttribute("Phase") == "Freeze" and range:GetAttribute("Round") == 3
-	end),
-	range:GetAttribute("Round")
-)
-step("ReportCutscenes")
-task.wait(1)
-
--- Round 3 decides the match (first to 2 from here): finisher, celebration, back to the lobby.
-Config.RoundsToWin = 2
-waitFor(20, function()
-	return range:GetAttribute("Phase") == "Live"
-end)
-task.wait(Config.SpawnShieldSeconds + 0.5)
-me = Combatants.byPlayer(player)
-bot = botOf("ShootingRange")
--- Retried until it lands: a spawn shield blocks damage, and the round must not go to the bot first.
-print(`PLAYTEST INFO round 3: bot {bot ~= nil}, me {me ~= nil}, me alive {me and me.alive}`)
-local landed = waitFor(10, function()
-	return bot == nil or me == nil or not bot.alive or Combat.damage(bot, 999, me, "Body", "AR") ~= nil
-end)
-print(`PLAYTEST INFO round 3 kill landed {landed}, bot alive {bot and bot.alive}, me alive {me and me.alive}`)
-result("match: ends after the deciding round", landed and waitFor(25, function()
-	return range:GetAttribute("Phase") == "MatchEnd"
-end), `{range:GetAttribute("Phase")} {range:GetAttribute("NavyScore")}-{range:GetAttribute("GreyScore")}`)
-result(
-	"celebration: stage appears",
-	waitFor(8, function()
-		return workspace:FindFirstChild("Celebration") ~= nil
+	-- Round 3 decides the match (first to 2 from here): finisher, celebration, back to the lobby.
+	Config.RoundsToWin = 2
+	waitFor(20, function()
+		return range:GetAttribute("Phase") == "Live"
 	end)
-)
-result("after match: back in the lobby", waitFor(Config.MatchEndSeconds + 15, inLobby))
-result("progression: XP earned for the match", (player:GetAttribute("XP") or 0) > 0, player:GetAttribute("XP"))
-result(
-	"after match: arena ready again",
-	waitFor(5, function()
-		return range:GetAttribute("Phase") == "Waiting"
-	end),
-	range:GetAttribute("Phase")
-)
-step("ReportCutscenes")
-task.wait(1)
+	task.wait(Config.SpawnShieldSeconds + 0.5)
+	me = Combatants.byPlayer(player)
+	bot = botOf("ShootingRange")
+	-- Retried until it lands: a spawn shield blocks damage, and the round must not go to the bot first.
+	print(`PLAYTEST INFO round 3: bot {bot ~= nil}, me {me ~= nil}, me alive {me and me.alive}`)
+	local landed = waitFor(10, function()
+		return bot == nil or me == nil or not bot.alive or Combat.damage(bot, 999, me, "Body", "AR") ~= nil
+	end)
+	print(`PLAYTEST INFO round 3 kill landed {landed}, bot alive {bot and bot.alive}, me alive {me and me.alive}`)
+	result("match: ends after the deciding round", landed and waitFor(25, function()
+		return range:GetAttribute("Phase") == "MatchEnd"
+	end), `{range:GetAttribute("Phase")} {range:GetAttribute("NavyScore")}-{range:GetAttribute("GreyScore")}`)
+	result(
+		"celebration: stage appears",
+		waitFor(8, function()
+			return workspace:FindFirstChild("Celebration") ~= nil
+		end)
+	)
+	result("after match: back in the lobby", waitFor(Config.MatchEndSeconds + 15, inLobby))
+	result("progression: XP earned for the match", (player:GetAttribute("XP") or 0) > 0, player:GetAttribute("XP"))
+	result(
+		"after match: arena ready again",
+		waitFor(5, function()
+			return range:GetAttribute("Phase") == "Waiting"
+		end),
+		range:GetAttribute("Phase")
+	)
+	step("ReportCutscenes")
+	task.wait(1)
 
--- REPORT from the lobby saves the round just played (in Studio without DataStore access, in memory).
-step("SendReport")
-result(
-	"report: last round saved",
-	waitFor(10, function()
-		local last = Report.saved[1]
-		return last ~= nil and last.payload.reporter == player.UserId and #last.payload.rows > 0
-	end),
-	#Report.saved
-)
+	-- REPORT from the lobby saves the round just played (in Studio without DataStore access, in memory).
+	step("SendReport")
+	result(
+		"report: last round saved",
+		waitFor(10, function()
+			local last = Report.saved[1]
+			return last ~= nil and last.payload.reporter == player.UserId and #last.payload.rows > 0
+		end),
+		#Report.saved
+	)
+end
 
 -- Match features on the Shooting Range: gadgets, reload, sniper scope and knife --------------------
 -- Each plan is one round's kit and the checks played with it. Bots kill an idle player fast: a check
